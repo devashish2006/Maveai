@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+@theme {
+  /* Maventic brand: primary blue #243d83, secondary orange #f0a01f (maventic.com) */
+  --color-navy-950: #0c1636;
+  --color-navy-900: #14214a;
+  --color-navy-800: #1c2d62;
+  --color-navy-700: #2c3f7c;
+  --color-navy-600: #485a8e;
+  --color-navy-500: #67769f;
+  --color-navy-400: #909cbc;
+  --color-navy-300: #b7c0d8;
+  --color-navy-200: #d7ddeb;
+  --color-navy-100: #ebeef6;
+  --color-brand: #243d83;
+  --color-brand-dark: #1a2d66;
+  --color-brand-deep: #111f4c;
+  --color-brand-light: #3b5bb5;
+  --color-orange: #f0a01f;
+  --color-orange-hover: #d98b0c;
+  --color-orange-soft: #fdf3e0;
+  --color-line: #e2e7f1;
+  --color-line-strong: #cfd6e6;
+  --color-canvas: #f4f6fb;
+  --color-accent: #243d83;
+  --color-accent-hover: #1a2d66;
+  --color-accent-soft: #eaeefa;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-poppins), var(--font-inter), ui-sans-serif, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+  --shadow-card: 0 1px 2px rgba(20, 33, 74, 0.04), 0 2px 6px -1px rgba(20, 33, 74, 0.06);
+  --shadow-pop: 0 14px 34px -12px rgba(20, 33, 74, 0.28), 0 4px 10px -6px rgba(20, 33, 74, 0.12);
+  --shadow-brand: 0 10px 30px -10px rgba(36, 61, 131, 0.45);
+}
+
+html,
+body {
+  background: var(--color-canvas);
+  color: var(--color-navy-900);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: #d7e0f7;
+}
+
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* Maventic brand surfaces */
+.bg-brand-gradient {
+  background:
+    radial-gradient(1200px 400px at 110% -10%, rgba(240, 160, 31, 0.16), transparent 60%),
+    radial-gradient(900px 500px at -10% 120%, rgba(59, 91, 181, 0.55), transparent 60%),
+    linear-gradient(135deg, #243d83 0%, #1a2d66 55%, #111f4c 100%);
+}
+.brand-grid {
+  background-image: linear-gradient(rgba(255,255,255,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.06) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(ellipse at 70% 30%, black 20%, transparent 75%);
+}
+.brand-bar { display: inline-block; width: 22px; height: 4px; background: var(--color-orange); border-radius: 1px; }
+.nav-scroll::-webkit-scrollbar { width: 6px; }
+.nav-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 3px; }
+@keyframes fade-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.animate-fade-up { animation: fade-up 0.45s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .animate-fade-up { animation: none; } }
+
+/* Prose-ish rendering for long text fields and AI answers */
+.rich-text p { margin: 0.4rem 0; }
+.rich-text ul { list-style: disc; padding-left: 1.25rem; margin: 0.4rem 0; }
+.rich-text ol { list-style: decimal; padding-left: 1.25rem; margin: 0.4rem 0; }
+.rich-text li { margin: 0.15rem 0; }
+.rich-text h1, .rich-text h2, .rich-text h3, .rich-text h4 { font-weight: 600; margin: 0.8rem 0 0.3rem; color: var(--color-navy-900); }
+.rich-text h1 { font-size: 1.15rem; }
+.rich-text h2 { font-size: 1.05rem; }
+.rich-text h3, .rich-text h4 { font-size: 0.95rem; }
+.rich-text code { font-family: var(--font-mono); font-size: 0.82em; background: #f1f3f8; padding: 0.1rem 0.3rem; border-radius: 4px; }
+.rich-text pre { background: #14214a; color: #e7ecf7; padding: 0.75rem 0.9rem; border-radius: 8px; overflow-x: auto; margin: 0.5rem 0; font-size: 0.8rem; }
+.rich-text pre code { background: transparent; padding: 0; color: inherit; }
+.rich-text a { color: var(--color-accent); }
+.rich-text table { border-collapse: collapse; margin: 0.5rem 0; font-size: 0.85em; }
+.rich-text th, .rich-text td { border: 1px solid var(--color-line); padding: 0.25rem 0.5rem; text-align: left; }
+
+/* React Flow tweaks */
+.react-flow__attribution { display: none; }
+.react-flow__edge-text { font-size: 10px; fill: #475679; }
+.react-flow__controls { box-shadow: var(--shadow-card); border: 1px solid var(--color-line); border-radius: 8px; overflow: hidden; }
+
+/* Code viewer highlighted lines */
+.code-line:target, .code-line.hl { background: #fff7d6; }
+
+/* Relationship graph: animated "data flow" on highlighted edges */
+@keyframes rel-flow { to { stroke-dashoffset: -24; } }
+.rel-flow { stroke-dasharray: 8 4; animation: rel-flow 0.9s linear infinite; }
+.rel-graph .react-flow__node-lane { pointer-events: none; }
+.rel-graph .react-flow__edge.selected .rel-path { stroke-width: 3.2px; }
+.rel-graph .react-flow__handle { opacity: 0; transition: opacity 0.15s; }
+.rel-graph .react-flow__node:hover .react-flow__handle { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .rel-flow { animation: none; } }

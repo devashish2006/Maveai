@@ -1,0 +1,605 @@
+// Maventic Engineering Intelligence — data model
+// Database: Supabase PostgreSQL (+ pgvector). Original files live in Supabase Storage,
+// never as binary columns here.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+  extensions = [vector]
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum Role {
+  ADMIN
+  DEVELOPER
+  FUNCTIONAL_CONSULTANT
+  TESTER
+  VIEWER
+}
+
+enum VerificationStatus {
+  DEMO // sample content that requires functional-team verification
+  UNVERIFIED // created/imported, not yet reviewed
+  SUGGESTED // suggested by a non-admin user or by the system
+  VERIFIED // manually verified by an authorised user
+}
+
+enum TechnicalObjectType {
+  FUNCTION_MODULE
+  ABAP_PROGRAM
+  ABAP_CLASS
+  BAPI
+  SAP_TABLE
+  SAP_STRUCTURE
+  UI5_APPLICATION
+  UI5_VIEW
+  UI5_CONTROLLER
+  UI5_MODEL
+  DATA_PROVIDER
+  API
+  ODATA_SERVICE
+}
+
+enum RelationshipType {
+  CALLS
+  INVOKES
+  READS
+  UPDATES
+  USES
+  BELONGS_TO
+  DESCRIBES
+}
+
+enum RelationshipOrigin {
+  MANUAL
+  IMPORTED
+  AUTO_SUGGESTED
+}
+
+enum DocumentCategory {
+  FUNCTIONAL_SPEC
+  TECHNICAL_SPEC
+  BUSINESS_PROCESS
+  ARCHITECTURE
+  API_DOCUMENTATION
+  CODE
+  SOP_MANUAL
+  TROUBLESHOOTING
+  BUG_HISTORY
+  TEST_DOCUMENTATION
+  OTHER
+}
+
+enum ReviewStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum ProcessingStatus {
+  PENDING
+  PROCESSING
+  INDEXED // text extracted + chunked (+ embedded when embeddings are configured)
+  FAILED
+}
+
+enum Confidentiality {
+  INTERNAL // visible to every member of the project
+  RESTRICTED // visible to admins and the uploader only
+}
+
+enum AIContextLevel {
+  PROJECT
+  APPLICATION
+  OBJECT
+}
+
+enum CitationSourceType {
+  DOCUMENT
+  CODE_FILE
+  TECHNICAL_OBJECT
+  BUSINESS_PROCESS
+  SPECIFICATION
+}
+
+// ───────────────────────────── Identity ─────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String?
+  externalId   String?  @unique // id from an external auth provider (e.g. Supabase Auth)
+  role         Role     @default(VIEWER)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  lastLoginAt  DateTime?
+
+  memberships       ProjectMember[]
+  documents         Document[]          @relation("DocumentUploader")
+  documentVersions  DocumentVersion[]
+  conversations     AIConversation[]
+  activities        ActivityLog[]
+  relationships     ObjectRelationship[]
+  createdObjects    TechnicalObject[]   @relation("ObjectCreator")
+}
+
+model ProjectMember {
+  id        String   @id @default(cuid())
+  userId    String
+  projectId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, projectId])
+  @@index([projectId])
+}
+
+// ───────────────────────────── Hierarchy ─────────────────────────────
+
+model Project {
+  id          String   @id @default(cuid())
+  key         String   @unique // e.g. MDEW
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  applications     Application[]
+  members          ProjectMember[]
+  technicalObjects TechnicalObject[]
+  documents        Document[]
+  conversations    AIConversation[]
+}
+
+model Application {
+  id              String             @id @default(cuid())
+  projectId       String
+  slug            String // e.g. inbound
+  name            String
+  description     String?
+  purpose         String?
+  businessProblem String?
+  users           String? // business users / personas
+  status          VerificationStatus @default(DEMO)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  project                  Project                   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  processes                BusinessProcess[]
+  functionalSpecifications FunctionalSpecification[]
+  technicalSpecifications  TechnicalSpecification[]
+  technicalObjects         TechnicalObject[]         @relation("ObjectApplications")
+  documents                Document[]
+  conversations            AIConversation[]
+
+  @@unique([projectId, slug])
+}
+
+model BusinessProcess {
+  id                 String             @id @default(cuid())
+  applicationId      String
+  name               String
+  purpose            String?
+  overview           String?
+  businessUsers      String?
+  inputs             String?
+  outputs            String?
+  businessRules      String?
+  validations        String?
+  exceptionScenarios String?
+  status             VerificationStatus @default(DEMO)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  application      Application               @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  steps            ProcessStep[]
+  connections      ProcessStepConnection[]
+  technicalObjects TechnicalObject[]         @relation("ProcessObjects")
+  documents        Document[]                @relation("ProcessDocuments")
+  functionalSpecs  FunctionalSpecification[]
+
+  @@index([applicationId])
+}
+
+model ProcessStep {
+  id          String   @id @default(cuid())
+  processId   String
+  order       Int      @default(0)
+  title       String
+  description String?
+  actor       String?
+  inputs      String?
+  outputs     String?
+  stepType    String   @default("TASK") // START | TASK | DECISION | END
+  positionX   Float    @default(0)
+  positionY   Float    @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  process          BusinessProcess         @relation(fields: [processId], references: [id], onDelete: Cascade)
+  outgoing         ProcessStepConnection[] @relation("StepSource")
+  incoming         ProcessStepConnection[] @relation("StepTarget")
+  technicalObjects TechnicalObject[]       @relation("StepObjects")
+
+  @@index([processId, order])
+}
+
+model ProcessStepConnection {
+  id           String   @id @default(cuid())
+  processId    String
+  sourceStepId String
+  targetStepId String
+  label        String?
+  createdAt    DateTime @default(now())
+
+  process    BusinessProcess @relation(fields: [processId], references: [id], onDelete: Cascade)
+  sourceStep ProcessStep     @relation("StepSource", fields: [sourceStepId], references: [id], onDelete: Cascade)
+  targetStep ProcessStep     @relation("StepTarget", fields: [targetStepId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceStepId, targetStepId])
+  @@index([processId])
+}
+
+model FunctionalSpecification {
+  id            String             @id @default(cuid())
+  applicationId String
+  processId     String?
+  title         String
+  summary       String?
+  businessRules String?
+  validations   String?
+  inputs        String?
+  outputs       String?
+  content       String? // free-form markdown body
+  version       String             @default("1.0")
+  status        VerificationStatus @default(UNVERIFIED)
+  documentId    String? // optional link to an uploaded source document
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  application Application      @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  process     BusinessProcess? @relation(fields: [processId], references: [id], onDelete: SetNull)
+  document    Document?        @relation("FSDocument", fields: [documentId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId])
+}
+
+model TechnicalSpecification {
+  id             String             @id @default(cuid())
+  applicationId  String
+  title          String
+  summary        String?
+  architecture   String?
+  implementation String?
+  integrations   String?
+  errorHandling  String?
+  content        String?
+  version        String             @default("1.0")
+  status         VerificationStatus @default(UNVERIFIED)
+  documentId     String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  document    Document?   @relation("TSDocument", fields: [documentId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId])
+}
+
+// ───────────────────────────── Technical catalog ─────────────────────────────
+
+model TechnicalObject {
+  id          String              @id @default(cuid())
+  projectId   String
+  name        String
+  type        TechnicalObjectType
+  description String?
+  // Type-specific metadata, e.g. FM parameters/exceptions, UI5 models, class methods.
+  metadata    Json?
+  sourceCode  String? // pasted source or excerpt; full files live in CodeFile/Storage
+  packageName String?
+  version     String              @default("1.0")
+  status      VerificationStatus  @default(UNVERIFIED)
+  createdById String?
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  project      Project                 @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy    User?                   @relation("ObjectCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  applications Application[]           @relation("ObjectApplications") // shared across applications
+  processes    BusinessProcess[]       @relation("ProcessObjects")
+  steps        ProcessStep[]           @relation("StepObjects")
+  documents    Document[]              @relation("DocumentObjects")
+  codeFiles    CodeFile[]
+  api          API?
+  sapTable     SAPTable?
+  outgoing     ObjectRelationship[]    @relation("RelSource")
+  incoming     ObjectRelationship[]    @relation("RelTarget")
+
+  @@unique([projectId, type, name])
+  @@index([type])
+  @@index([name])
+}
+
+// API / OData service details (1:1 with a TechnicalObject of type API or ODATA_SERVICE)
+model API {
+  id                String   @id @default(cuid())
+  objectId          String   @unique
+  endpoint          String
+  httpMethod        String   @default("GET")
+  serviceName       String?
+  entitySet         String?
+  requestPayload    String?
+  responsePayload   String?
+  authentication    String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  object TechnicalObject @relation(fields: [objectId], references: [id], onDelete: Cascade)
+
+  @@index([endpoint])
+}
+
+// SAP table / structure details (1:1 with a TechnicalObject of type SAP_TABLE or SAP_STRUCTURE)
+model SAPTable {
+  id           String   @id @default(cuid())
+  objectId     String   @unique
+  tableName    String
+  tableClass   String? // TRANSP, STRUCTURE, VIEW, ...
+  deliveryClass String?
+  isStandard   Boolean  @default(false) // standard SAP table vs custom Z/Y table
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  object TechnicalObject @relation(fields: [objectId], references: [id], onDelete: Cascade)
+  fields TableField[]
+
+  @@index([tableName])
+}
+
+model TableField {
+  id           String   @id @default(cuid())
+  tableId      String
+  position     Int      @default(0)
+  name         String
+  dataElement  String?
+  dataType     String?
+  length       Int?
+  decimals     Int?
+  isKey        Boolean  @default(false)
+  description  String?
+  checkTable   String? // foreign-key / check table reference
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  table SAPTable @relation(fields: [tableId], references: [id], onDelete: Cascade)
+
+  @@unique([tableId, name])
+}
+
+model ObjectRelationship {
+  id          String             @id @default(cuid())
+  sourceId    String
+  targetId    String
+  type        RelationshipType
+  status      VerificationStatus @default(UNVERIFIED)
+  origin      RelationshipOrigin @default(MANUAL)
+  description String?
+  createdById String?
+  verifiedAt  DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  source    TechnicalObject @relation("RelSource", fields: [sourceId], references: [id], onDelete: Cascade)
+  target    TechnicalObject @relation("RelTarget", fields: [targetId], references: [id], onDelete: Cascade)
+  createdBy User?           @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([sourceId, targetId, type])
+  @@index([targetId])
+}
+
+// ───────────────────────────── Knowledge library ─────────────────────────────
+
+model Document {
+  id               String           @id @default(cuid())
+  projectId        String
+  applicationId    String?
+  title            String
+  description      String?
+  category         DocumentCategory @default(OTHER)
+  reviewStatus     ReviewStatus     @default(DRAFT)
+  confidentiality  Confidentiality  @default(INTERNAL)
+  processingStatus ProcessingStatus @default(PENDING)
+  processingError  String?
+  currentVersion   Int              @default(1)
+  uploadedById     String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  project          Project                   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  application      Application?              @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  uploadedBy       User?                     @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  versions         DocumentVersion[]
+  chunks           DocumentChunk[]
+  codeFiles        CodeFile[]
+  processes        BusinessProcess[]         @relation("ProcessDocuments")
+  technicalObjects TechnicalObject[]         @relation("DocumentObjects")
+  functionalSpecs  FunctionalSpecification[] @relation("FSDocument")
+  technicalSpecs   TechnicalSpecification[]  @relation("TSDocument")
+
+  @@index([projectId, applicationId])
+  @@index([category])
+}
+
+model DocumentVersion {
+  id               String           @id @default(cuid())
+  documentId       String
+  version          Int
+  fileName         String
+  mimeType         String?
+  fileSize         Int
+  storageBucket    String
+  storagePath      String
+  checksum         String?
+  processingStatus ProcessingStatus @default(PENDING)
+  processingError  String?
+  pageCount        Int?
+  extractedText    String? // full extracted text (for preview / re-chunking)
+  embeddingStatus  String? // NOT_CONFIGURED | EMBEDDED | FAILED
+  metadata         Json? // extracted metadata: detected ABAP/UI5 objects, called FMs, tables, files
+  uploadedById     String?
+  createdAt        DateTime         @default(now())
+  processedAt      DateTime?
+
+  document   Document        @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  uploadedBy User?           @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  chunks     DocumentChunk[]
+  codeFiles  CodeFile[]
+
+  @@unique([documentId, version])
+}
+
+model DocumentChunk {
+  id          String                 @id @default(cuid())
+  documentId  String
+  versionId   String
+  codeFileId  String?
+  chunkIndex  Int
+  content     String
+  sourceName  String // file name (or path within a ZIP)
+  pageNumber  Int?
+  lineStart   Int?
+  lineEnd     Int?
+  sectionHint String? // sheet name, heading, ...
+  tokenCount  Int?
+  embedding   Unsupported("vector")?
+  createdAt   DateTime               @default(now())
+
+  document Document        @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version  DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  codeFile CodeFile?       @relation(fields: [codeFileId], references: [id], onDelete: Cascade)
+
+  @@index([documentId])
+  @@index([versionId])
+}
+
+model CodeFile {
+  id                String    @id @default(cuid())
+  documentId        String
+  versionId         String
+  technicalObjectId String?
+  path              String // file name or path inside an archive
+  language          String // abap, javascript, xml, json, ...
+  content           String
+  lineCount         Int
+  createdAt         DateTime  @default(now())
+
+  document        Document         @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version         DocumentVersion  @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  technicalObject TechnicalObject? @relation(fields: [technicalObjectId], references: [id], onDelete: SetNull)
+  chunks          DocumentChunk[]
+
+  @@index([documentId])
+  @@index([technicalObjectId])
+}
+
+// ───────────────────────────── AI ─────────────────────────────
+
+model AIConversation {
+  id            String         @id @default(cuid())
+  userId        String
+  projectId     String
+  applicationId String?
+  objectId      String?
+  contextLevel  AIContextLevel @default(PROJECT)
+  title         String         @default("New conversation")
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project     Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  application Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  messages    AIMessage[]
+
+  @@index([userId, updatedAt])
+}
+
+model AIMessage {
+  id             String   @id @default(cuid())
+  conversationId String
+  role           String // user | assistant
+  content        String
+  provider       String?
+  model          String?
+  retrievalMode  String? // semantic | keyword
+  groundingNote  String?
+  error          String?
+  promptTokens   Int?
+  completionTokens Int?
+  createdAt      DateTime @default(now())
+
+  conversation AIConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  citations    AICitation[]
+
+  @@index([conversationId, createdAt])
+}
+
+// A citation always points at a real, indexed source row.
+model AICitation {
+  id          String             @id @default(cuid())
+  messageId   String
+  marker      String // e.g. S3
+  sourceType  CitationSourceType
+  label       String
+  href        String
+  documentId  String?
+  chunkId     String?
+  codeFileId  String?
+  objectId    String?
+  processId   String?
+  pageNumber  Int?
+  lineStart   Int?
+  lineEnd     Int?
+  snippet     String?
+  cited       Boolean            @default(false) // referenced in the answer text (vs. only retrieved)
+
+  message AIMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+}
+
+// ───────────────────────────── Platform ─────────────────────────────
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String // CREATE | UPDATE | DELETE | UPLOAD | LOGIN | ...
+  entityType String
+  entityId   String?
+  summary    String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+}
+
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
